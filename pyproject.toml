@@ -5,7 +5,7 @@ description = "MCP server for TOPdesk API using FastMCP and TOPdeskPy SDK"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "fastmcp>=2.4.0,<3",
+  "fastmcp>=2.4.0,<4",
   "requests",
   "markitdown[pdf,docx,xlsx,xls,pptx,outlook]"
 ]
