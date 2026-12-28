@@ -31,7 +31,7 @@ This project is a Model Context Protocol (MCP) server implemented in Python. It 
 * `TOPDESK_USERNAME`: The username you generated the API token against.
 * `TOPDESK_PASSWORD`: Your API token
 * `TOPDESK_MCP_TRANSPORT`: (Optional) The transport to use: 'stdio', 'streamable-http', 'sse'. Defaults to 'stdio'.
-* `TOPDESK_MCP_HOST`: (Optional) The host to listen on (for 'streamable-http' and 'sse'). Defaults to '0.0.0.0'.
+* `TOPDESK_MCP_HOST`: (Optional) The host to listen on (for 'streamable-http' and 'sse'). Defaults to '127.0.0.1' (local access only). Set to '0.0.0.0' to allow connections on all interfaces.
 * `TOPDESK_MCP_PORT`: (Optional) The port to listen on (for 'streamable-http' and 'sse'). Defaults to '3030'.
 
 ### Document Conversion Environment Variables
@@ -78,13 +78,13 @@ Release Please and `RELEASE_PLEASE_TOKEN` are no longer used.
 
 The published version uses the major/minor version from `pyproject.toml`, with
 its patch number plus the publishing workflow's run number. For example, base
-version `0.8.1` and run number `21` publish `0.8.22`. The base version stays in
+version `0.9.0` and run number `21` publish `0.9.21`. The base version stays in
 the repository; publishing does not create version-bump commits. Keep the base
 version stable within a major/minor series so subsequent versions increase.
 Retries retain the same version and skip files already uploaded to PyPI.
 
 After a successful PyPI publish, the workflow creates a GitHub release and a
-`v<version>` tag pointing to the published commit (for example, `v0.8.22`).
+`v<version>` tag pointing to the published commit (for example, `v0.9.21`).
 GitHub automatically generates the release changelog since the previous release,
 including merged pull requests, contributors, and a link to the full comparison.
 For the first release, GitHub generates notes from the available history.
