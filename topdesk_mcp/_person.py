@@ -18,6 +18,13 @@ class person:
     def get_list(self, archived=False, page_size=100, query=None):
         return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/persons/", archived, page_size, query))        
 
+    def get_persongroups(self, person_id, fields=None, page_size=50, start=0):
+        """Retrieves a single page of the person groups a person belongs to."""
+        uri = "/tas/api/persons/{}/persongroups".format(self.utils.require_uuid(person_id, "person_id"))
+        return self.utils.get_page(uri, 'persongroups', start, page_size, max_page_size=5000, query=self.utils.active_only(None),
+                                   fields=fields or "all", start_param='pageStart', page_size_param='pageSize',
+                                   accept=self.utils.PERSONGROUPS)
+
     def create(self, **kwargs):
         return self.utils.handle_topdesk_response(self.utils.post_to_topdesk("/tas/api/persons", (self.utils.add_id_jsonbody(**kwargs))))
 

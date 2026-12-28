@@ -7,7 +7,7 @@ requires-python = ">=3.11"
 dependencies = [
   "fastmcp",
   "requests",
-  "markitdown"
+  "markitdown[pdf,docx,xlsx,xls,pptx,outlook]"
 ]
 
 [build-system]

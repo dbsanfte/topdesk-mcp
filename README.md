@@ -154,7 +154,13 @@ topdesk_mcp/  # Directory for the MCP server package
   Get the progress trail for a TOPdesk incident.
 
 - **topdesk_get_incident_attachments**  
-  Get all attachments for a TOPdesk incident as base64-encoded data.
+  List the attachments of a TOPdesk incident, or get one of them unchanged by its `attachment_id`: images as MCP image content, all other files (PDF, Word, Excel, e-mail, ...) as embedded resource. One file per call.
+
+- **topdesk_get_incident_images**  
+  List the images pasted into the texts of a TOPdesk incident, or get one of them by its `image_id`.
+
+- **topdesk_get_incident_field_values**  
+  List the values of an incident field: `categories`, `subcategories`, `statuses`, `call_types`, `entry_types`, `impacts`, `urgencies`, `priorities`, `durations`, `closure_codes` or `slas`.
 
 - **topdesk_get_incident_attachments_as_markdown**  
   Download and convert all attachments for a TOPdesk incident to Markdown format. Uses intelligent document conversion with support for PDFs, Office documents, images, and other file types. Attempts conversion using OpenAI API (if configured), then Docling API (if configured), and falls back to MarkItDown for local processing.
@@ -170,6 +176,12 @@ topdesk_mcp/  # Directory for the MCP server package
 
 - **topdesk_get_operators_by_fiql_query**  
   Get TOPdesk operators by FIQL query.
+
+- **topdesk_get_operatorgroups**  
+  List operator groups or search them by FIQL query, one page per call.
+
+- **topdesk_get_operators_of_operatorgroup**  
+  List the members of an operator group.
 
 - **topdesk_add_action_to_incident**  
   Add an action (ie, reply/comment) to a TOPdesk incident.
@@ -198,11 +210,35 @@ topdesk_mcp/  # Directory for the MCP server package
 - **topdesk_unarchive_person**  
   Unarchive a TOPdesk person.
 
+- **topdesk_get_persongroups**  
+  List person groups or search them by FIQL query, one page per call.
+
+- **topdesk_get_persons_of_persongroup**  
+  List the members of a person group, one page per call.
+
+- **topdesk_get_persongroups_of_person**  
+  List the person groups a person belongs to.
+
+- **topdesk_get_branches**  
+  List branches (buildings and sites) or search them by FIQL query. With `branch_id`: one branch with all details.
+
+- **topdesk_get_locations**  
+  List locations (rooms) or search them by FIQL query. With `location_id`: one location with all details.
+
 - **topdesk_search_knowledge_items**  
   Search knowledge items, one page per call. `search_text` matches words in title, description and keywords; the Knowledge Base API cannot filter on these fields, so the server loads them for all knowledge items and filters locally (cached for 5 minutes). `query` adds a FIQL filter on other fields.
 
 - **topdesk_get_knowledge_item**  
   Get a knowledge item by UUID or number (e.g. `KI 0908`), including its content and comments for operators, optionally in a given language.
+
+- **topdesk_get_knowledge_item_attachments**  
+  List the attachments and inline images of a knowledge item, or get one of them unchanged by its `attachment_id`.
+
+- **topdesk_get_knowledge_item_attachment_as_markdown**  
+  Get the text of one or all attachments of a knowledge item, using the same document conversion as for incidents.
+
+- **topdesk_get_knowledge_folders**  
+  List the folders of the knowledge base or search them by FIQL query. With `folder_id`: one folder.
 
 ## References
 - [MCP Protocol Documentation](https://modelcontextprotocol.io/llms-full.txt)
