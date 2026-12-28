@@ -1,3 +1,4 @@
+from topdesk_mcp import _files
 from topdesk_mcp import _utils
 import logging
 import time
@@ -140,15 +141,91 @@ class knowledge_item:
         params = {'fields': self.ITEM_FIELDS}
         if language:
             params['language'] = language
-        response = self.utils.request_topdesk("{}/{}".format(self.BASE_URI, urllib.parse.quote(knowledge_item.strip(), safe="")), extended_uri=params)
+        response = self.utils.request_topdesk(self._item_uri(knowledge_item), extended_uri=params)
         if response.status_code != 200:
             return self._error(response)
         return response.json()
 
+    def _item_uri(self, knowledge_item):
+        return "{}/{}".format(self.BASE_URI, urllib.parse.quote(knowledge_item.strip(), safe=""))
+
+    def _attachments(self, knowledge_item):
+        """Returns the attachments of a knowledge item or an error dict."""
+        uri = self._item_uri(knowledge_item) + "/attachments"
+        page = self.utils.get_page(uri, 'attachments', accept=self.utils.KNOWLEDGE_ITEM_ATTACHMENTS)
+        if 'error' in page:
+            return page
+        return [{
+            'id': attachment['id'],
+            'name': attachment['filename'],
+            'type': _files.type_from_name(attachment['filename']),
+            'size': attachment.get('size'),
+            'description': attachment.get('description'),
+            'date': attachment.get('uploadDate'),
+            'uri': "{}/{}/download".format(uri, attachment['id']),
+        } for attachment in page['attachments']]
+
+    def get_files(self, knowledge_item, attachment_id=None):
+        """Lists attachments and inline images, or returns the file with this id as MCP content."""
+        attachments = self._attachments(knowledge_item)
+        if isinstance(attachments, dict):
+            return attachments
+        uri = self._item_uri(knowledge_item) + "/images"
+        page = self.utils.get_page(uri, 'images')
+        if 'error' in page:
+            return page
+        images = [{
+            'id': name,
+            'name': name,
+            'type': _files.type_from_name(name),
+            'kind': "inline image",
+            'uri': "{}/{}/download".format(uri, urllib.parse.quote(name, safe="")),
+        } for name in page['images']]
+        return _files.list_or_download(self.utils, 'files', attachments + images, attachment_id, knowledge_item.strip())
+
+    # Longest text per answer, shared by all attachments that are read in one call
+    TEXT_MAX_CHARACTERS = 300000
+
+    def get_attachments_as_markdown(self, knowledge_item, attachment_id=None, start=0):
+        """
+        Reads the text of one or all attachments of a knowledge item.
+
+        Returns:
+            A dictionary with 'count' and 'attachments'. Long texts are cut and
+            continue with the same attachment_id and start=next_start.
+        """
+        attachments = self._attachments(knowledge_item)
+        if isinstance(attachments, dict):
+            return attachments
+        if attachment_id:
+            attachments = [attachment for attachment in attachments if attachment['id'] == attachment_id]
+            if not attachments:
+                raise ValueError("There is no attachment with this id. Call the tool without an id to read all attachments.")
+        start = max(0, int(start)) if attachment_id else 0
+        for attachment in attachments:
+            response = self.utils.request_topdesk(attachment.pop('uri'), accept='*/*')
+            if response.status_code != 200:
+                attachment.update(self._error(response))
+                continue
+            text = self.utils.extract_text(attachment['name'], response.content)['extracted_text'][start:]
+            limit = self.TEXT_MAX_CHARACTERS // len(attachments)
+            attachment['text'] = text[:limit]
+            if len(text) > limit:
+                attachment['next_start'] = start + limit
+            elif not text:
+                attachment['note'] = "No text found. Get the original file with topdesk_get_knowledge_item_attachments."
+        return {'count': len(attachments), 'attachments': attachments}
+
+    FOLDER_URI = "/services/knowledge-base-v1/folders"
+    FOLDER_FIELDS = "parent,title,description,modificationDate"
+
+    def get_folders(self, folder=None, query=None, page_size=100, start=0, language=None):
+        """Lists the folders of the knowledge base, or returns one folder by UUID or number."""
+        params = {'fields': self.FOLDER_FIELDS, 'language': language}
+        if not folder:
+            return self.utils.get_page(self.FOLDER_URI, 'folders', start, page_size, max_page_size=1000,
+                                       query=self.utils.active_only(query), params=params)
+        return self.utils.get_one("{}/{}".format(self.FOLDER_URI, urllib.parse.quote(folder.strip(), safe="")), params)
+
     def _error(self, response):
-        # Keep TOPdesk's own error text: the knowledge base API explains invalid parameters there.
-        return {
-            'error': self.utils.handle_topdesk_response(response),
-            'status_code': response.status_code,
-            'details': response.text[:2000],
-        }
+        return self.utils.error_result(response)

@@ -1,5 +1,6 @@
 import pytest
 import base64
+import tempfile
 from unittest.mock import Mock, patch
 from topdesk_mcp import _incident
 from topdesk_mcp._topdesk_sdk import connect
@@ -330,6 +331,17 @@ class TestIncident:
         with patch('topdesk_mcp._utils.requests.get', return_value=response):
             assert incident.attachments.download_attachments("I2401-001") == []
             assert incident.attachments.download_attachments_as_markdown("I2401-001") == []
+
+    def test_small_attachment_as_markdown_leaves_no_temp_file(self, incident, tmp_path, monkeypatch):
+        monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+        monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+        monkeypatch.delenv("DOCLING_ADDRESS", raising=False)
+        attachment = {'filename': "note.txt", 'base64_data': base64.b64encode(b"Restart the service").decode()}
+        with patch.object(incident.attachments, 'download_attachments', return_value=[attachment]):
+            result = incident.attachments.download_attachments_as_markdown("I2401-001")
+        assert result[0]['content']['extracted_text'] == "Restart the service"
+        assert 'base64_data' not in result[0]
+        assert list(tmp_path.iterdir()) == []
 
     def test_download_attachments_raises_on_error_response(self, incident):
         response = Mock()

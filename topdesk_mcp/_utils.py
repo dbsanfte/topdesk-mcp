@@ -3,7 +3,10 @@ import requests
 import urllib.parse
 import logging
 import base64
+import json
 import os
+import tempfile
+import uuid as uuid_module
 from markitdown import MarkItDown  # Add this import
 
 class utils:
@@ -29,6 +32,14 @@ class utils:
             self._logger.debug("Not a UUID: " + uuid)
         return result
  
+    @staticmethod
+    def require_uuid(value, name):
+        """Returns the UUID as the API expects it. IDs in links to TOPdesk have no dashes."""
+        try:
+            return str(uuid_module.UUID(str(value).strip()))
+        except ValueError:
+            raise ValueError("{} must be a UUID.".format(name)) from None
+
     def is_valid_email_addr(self, email_addr):
         result = re.match(r"(^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$)", email_addr)
         if result:
@@ -36,6 +47,12 @@ class utils:
         else:
             self._logger.debug("Not an email address: " + email_addr)
         return result
+
+    def incident_uri(self, incident):
+        """Path of an incident, by UUID or by incident number."""
+        incident = incident.strip()
+        kind = "id" if self.is_valid_uuid(incident) else "number"
+        return "/tas/api/incidents/{}/{}".format(kind, urllib.parse.quote(incident, safe=""))
 
     def resolve_lookup_candidates(self, possible_candidates):
         if len(possible_candidates) == 1:
@@ -48,13 +65,13 @@ class utils:
             self._logger.debug("No candidates found.")
             return []
 
-    def request_topdesk(self, uri, archived=None, page_size=None, query=None, custom_uri=None, extended_uri=None):
+    def request_topdesk(self, uri, archived=None, page_size=None, query=None, custom_uri=None, extended_uri=None, accept='application/json'):
         """
         Build and send a GET request to the TOPdesk API, handling query parameters robustly.
         """
         headers = {
             'Authorization': f"Basic {self._credpair}",
-            "Accept": 'application/json'
+            "Accept": accept
         }
         base_url = self._topdesk_url
         params = {}
@@ -83,6 +100,131 @@ class utils:
         else:
             url = f"{base_url}{uri}"
         return requests.get(url, headers=headers, verify=self._ssl_verify)
+
+    # Size budget for one page in UTF-8 JSON bytes. FastMCP sends a dict result
+    # twice (as JSON text content and as structured content), so 500 KB per copy
+    # keeps the whole tool result below the ~1 MB that MCP clients accept.
+    PAGE_MAX_BYTES = 500000
+
+    PAGE_SHORTENED_NOTE = ("Page shortened to keep the result small. "
+                           "Use fewer fields, a smaller page_size or a narrower query.")
+
+    @staticmethod
+    def json_bytes(value):
+        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+    def build_page(self, name, items, start=0, more=False, max_bytes=PAGE_MAX_BYTES):
+        """
+        Wraps one page of a list and shortens it to stay within max_bytes. The page
+        always contains at least one item so that paging makes progress; a single
+        item larger than the budget is returned on its own.
+
+        Returns:
+            A dictionary with the items under 'name', 'count', 'start', 'more_available'
+            and 'next_start' (plus 'note' if the page was shortened).
+        """
+        # Start with the largest possible envelope (all keys, note, widest numbers),
+        # then add each item plus the ", " separating list items.
+        envelope = {
+            name: [],
+            'count': len(items),
+            'start': start,
+            'more_available': True,
+            'next_start': start + len(items),
+            'note': self.PAGE_SHORTENED_NOTE,
+        }
+        kept, size = [], self.json_bytes(envelope)
+        for item in items:
+            size += self.json_bytes(item) + (2 if kept else 0)
+            if kept and size > max_bytes:
+                break
+            kept.append(item)
+        shortened = len(kept) < len(items)
+        more = more or shortened
+
+        result = {
+            name: kept,
+            'count': len(kept),
+            'start': start,
+            'more_available': more,
+            'next_start': start + len(kept) if more else None,
+        }
+        if shortened:
+            result['note'] = self.PAGE_SHORTENED_NOTE
+        return result
+
+    # Versioned endpoints only answer in the documented format if it is requested. With 'application/json'
+    # they return 406, or an old version that ignores the paging parameters.
+    PERSONS = 'application/x.topdesk-collection-person-v2+json'
+    PERSONGROUPS = 'application/x.topdesk-collection-person-group-v2+json'
+    KNOWLEDGE_ITEM_ATTACHMENTS = 'application/x.topdesk-kb-attachment-list-v1+json'
+
+    def get_page(self, uri, name, start=0, page_size=None, max_page_size=100, query=None, fields=None, params=None,
+                 start_param='start', page_size_param='page_size', fields_param='fields', accept='application/json'):
+        """
+        Retrieves a single page of a list.
+
+        Args:
+            uri: Path of the list
+            name: Key for the entries in the result, e.g. 'persons'
+            start: Offset of the first entry
+            page_size: Entries per page, at most max_page_size. None = the API returns
+                the whole list at once, so 'start' is applied locally.
+            query: Optional FIQL query
+            fields: Optional comma-separated fields
+            params: Further query parameters, empty ones are left out
+            start_param, page_size_param, fields_param: What the endpoint calls these parameters
+            accept: Media type of the answer
+
+        Returns:
+            A dictionary as described in build_page, or with 'error'.
+        """
+        start = max(0, int(start))
+        request_params = {key: value for key, value in (params or {}).items() if value}
+        if fields:
+            request_params[fields_param] = fields.replace(" ", "")
+        if page_size is not None:
+            request_params[start_param] = start
+            request_params[page_size_param] = max(1, min(int(page_size), max_page_size))
+
+        response = self.request_topdesk(uri, query=query, extended_uri=request_params, accept=accept)
+        items, more = [], False
+        if response.status_code in (200, 206):
+            body = response.json()
+            more = response.status_code == 206
+            # Some endpoints return the list itself, others wrap it in 'item' or 'results'.
+            if isinstance(body, dict):
+                more = more or bool(body.get('next'))
+                body = body.get('item') or body.get('results') or []
+            items = body
+        elif response.status_code != 204:
+            return self.error_result(response)
+        if page_size is not None:
+            return self.build_page(name, items, start, more)
+        page = self.build_page(name, items[start:], start)
+        if more:
+            page['note'] = "TOPdesk returned only the first {} entries.".format(len(items))
+        return page
+
+    def get_one(self, uri, params=None):
+        """Retrieves a single object, or a dictionary with 'error'."""
+        response = self.request_topdesk(uri, extended_uri={key: value for key, value in (params or {}).items() if value})
+        return response.json() if response.status_code == 200 else self.error_result(response)
+
+    @staticmethod
+    def active_only(query):
+        """Leaves out archived records, unless the query contains a condition on archived itself."""
+        if re.search(r"\barchived\b", query or ""):
+            return query
+        return "archived==false;({})".format(query) if query else "archived==false"
+
+    def error_result(self, response):
+        """Error with TOPdesk's own explanation, which helps to correct a query or a field name."""
+        return {
+            'error': self.handle_topdesk_response(response),
+            'status_code': response.status_code,
+            'details': response.text[:2000],
+        }
 
     def handle_topdesk_response(self, response):
         """
@@ -741,6 +883,14 @@ class utils:
                 "description": "",
                 "__comment": f"Error processing attachment with OpenAI: {e}"
             }
+
+    def extract_text(self, file_name, data):
+        """Returns the text of a file, using the converters of convert_to_markdown."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "file" + os.path.splitext(file_name)[1])
+            with open(path, "wb") as file:
+                file.write(data)
+            return self.convert_to_markdown(path, file_name)
 
     def convert_to_markdown(self, file_path, file_name):
         """

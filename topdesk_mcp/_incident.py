@@ -1,9 +1,9 @@
+from topdesk_mcp import _files
 from topdesk_mcp import _utils
 import re
-import json
 import logging
 import base64
-import tempfile
+import urllib.parse
 from markitdown import MarkItDown
 
 class incident:
@@ -70,17 +70,7 @@ class incident:
     PAGE_DEFAULT_FIELDS = ("id,number,briefDescription,status,processingStatus,caller,operator,"
                            "operatorGroup,category,subcategory,callDate,targetDate,closed,closedDate")
 
-    PAGE_SHORTENED_NOTE = ("Page shortened to keep the result small. "
-                           "Use fewer fields, a smaller page_size or a narrower query.")
-
-    # Size budget for one page in UTF-8 JSON bytes. FastMCP sends a dict result
-    # twice (as JSON text content and as structured content), so 500 KB per copy
-    # keeps the whole tool result below the ~1 MB that MCP clients accept.
-    PAGE_MAX_BYTES = 500000
-
-    @staticmethod
-    def _json_bytes(value):
-        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    PAGE_MAX_BYTES = _utils.utils.PAGE_MAX_BYTES
 
     def get_page(self, query=None, fields=None, page_size=50, start=0, sort=None, max_bytes=PAGE_MAX_BYTES):
         """
@@ -121,36 +111,8 @@ class incident:
         else:
             return {'error': self.utils.handle_topdesk_response(response)}
 
-        # Start with the largest possible envelope (all keys, note, widest numbers),
-        # then add each incident plus the ", " separating list items.
-        envelope = {
-            'incidents': [],
-            'count': len(incidents),
-            'start': start,
-            'more_available': True,
-            'next_start': start + len(incidents),
-            'note': self.PAGE_SHORTENED_NOTE,
-        }
-        kept, size = [], self._json_bytes(envelope)
-        for item in incidents:
-            size += self._json_bytes(item) + (2 if kept else 0)
-            if kept and size > max_bytes:
-                break
-            kept.append(item)
-        shortened = len(kept) < len(incidents)
         # 206 Partial Content: TOPdesk has more incidents after this page.
-        more = response.status_code == 206 or shortened
-
-        result = {
-            'incidents': kept,
-            'count': len(kept),
-            'start': start,
-            'more_available': more,
-            'next_start': start + len(kept) if more else None,
-        }
-        if shortened:
-            result['note'] = self.PAGE_SHORTENED_NOTE
-        return result
+        return self.utils.build_page('incidents', incidents, start, response.status_code == 206, max_bytes)
 
     def deescalate(self, incident, reason_id=None):
         if reason_id:
@@ -280,7 +242,7 @@ class incident:
             else:
                 return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/number/{}/attachments".format(incident), page_size=page_size, extended_uri=ext_uri))
 
-        def download_attachments(self, incident):
+        def _get_all(self, incident):
             attachment_list = self.get_list(incident)
             # 204 No Content (no attachments) is returned as the string "Success"
             if attachment_list == "Success":
@@ -288,8 +250,11 @@ class incident:
             # Error responses (4xx/5xx) are returned as message strings
             if not isinstance(attachment_list, list):
                 raise RuntimeError("Could not retrieve attachments for incident {}: {}".format(incident, attachment_list))
+            return attachment_list
+
+        def download_attachments(self, incident):
             attachment_data_list = []
-            for attachment in attachment_list:
+            for attachment in self._get_all(incident):
                 attachment_json = self.utils.handle_topdesk_response(self.utils.request_topdesk(attachment['downloadUrl']))
                 attachment_json['person']=attachment['person']
                 attachment_data_list.append(attachment_json)
@@ -297,40 +262,62 @@ class incident:
 
         def download_attachments_as_markdown(self, incident):
             attachment_data_list = self.download_attachments(incident)
-            
             for attachment in attachment_data_list:
                 try:
-                    # Write a temp file, convert it to markdown
-                    suffix = ".tmp"
-                    try:
-                        original_file_extension = attachment['filename'].split('.')[-1]
-                        suffix = f".{original_file_extension}"
-                    except IndexError:
-                        self._logger.warning("Attachment filename does not have an extension, markdown parsing may fail: %s", attachment['filename'])
-                    
-                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as file:
-                        file.write(base64.b64decode(attachment['base64_data']))
-                        # Use the new utility methods for conversion
-                        attachment['content'] = self.utils.convert_to_markdown(
-                            file.name, 
-                            attachment['filename']
-                        )
-                        del attachment['base64_data']  # Remove base64 data entirely
-                        
+                    data = base64.b64decode(attachment.pop('base64_data'))
+                    attachment['content'] = self.utils.extract_text(attachment['filename'], data)
                 except Exception as e:
                     self._logger.error("Error processing attachment: %s", e)
                     attachment['content'] = f"Error processing attachment: {e}"
-                    del attachment['base64_data']  # Remove base64 data entirely
-            
             return attachment_data_list
-        
+
         def download_attachment(self, incident, attachment_id):
             if self.utils.is_valid_uuid(incident):
                 return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/id/{}/attachments/{}/download".format(incident, attachment_id)))
             else:
                 raise ValueError("Incident UUID is required to download an attachment. Incident numbers do not work.")
-        
-        
+
+        def get_files(self, incident, attachment_id=None):
+            """Lists the attachments, or returns the attachment with this id as MCP content."""
+            files = [{
+                'id': attachment['id'],
+                'name': attachment['fileName'],
+                'type': _files.type_from_name(attachment['fileName']),
+                'size': attachment.get('size'),
+                'description': attachment.get('description'),
+                'date': attachment.get('entryDate'),
+                'invisibleForCaller': attachment.get('invisibleForCaller'),
+                'uri': attachment['downloadUrl'],
+            } for attachment in self._get_all(incident)]
+            return _files.list_or_download(self.utils, 'attachments', files, attachment_id, incident)
+
+    def get_images(self, incident, image_id=None):
+        """Lists the images pasted into the texts of an incident, or returns one of them as MCP content."""
+        uri = self.utils.incident_uri(incident) + "/images"
+        page = self.utils.get_page(uri, 'images')
+        if 'error' in page:
+            return page
+        files = [{
+            'id': image['filename'],
+            'name': image.get('originalFileName') or image['filename'],
+            'type': _files.type_from_name(image['filename']),
+            'size': image.get('fileSize'),
+            'date': image.get('entryDate'),
+            'invisibleForCaller': image.get('invisibleForCaller'),
+            'uri': "{}/{}".format(uri, urllib.parse.quote(image['filename'], safe="")),
+        } for image in page['images']]
+        return _files.list_or_download(self.utils, 'images', files, image_id, incident)
+
+    # Incident fields with a fixed set of values, by the name of their endpoint
+    FIELDS_WITH_VALUES = ("categories", "subcategories", "statuses", "call_types", "entry_types", "impacts",
+                          "urgencies", "priorities", "durations", "closure_codes", "slas")
+
+    def get_field_values(self, field, start=0):
+        """Lists the values that can be selected in an incident field."""
+        if field not in self.FIELDS_WITH_VALUES:
+            raise ValueError("field must be one of: {}.".format(", ".join(self.FIELDS_WITH_VALUES)))
+        params = {'page_size': 100} if field == "slas" else None
+        return self.utils.get_page("/tas/api/incidents/{}".format(field), 'values', start, params=params)
 
     def durations(self):
         return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/durations"))

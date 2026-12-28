@@ -21,6 +21,7 @@ class connect:
         self.location = self._location(self._topdesk_url, self._credpair)
         self.supplier = self._supplier(self._topdesk_url, self._credpair)
         self.operatorgroup = self._operatorgroup(self._topdesk_url, self._credpair)
+        self.persongroup = self._persongroup(self._topdesk_url, self._credpair)
         self.operator = _operator.operator(self._topdesk_url, self._credpair)
         self.knowledge_item = _knowledge.knowledge_item(self._topdesk_url, self._credpair)
         self.budgetholder = self._budgetholder(self._topdesk_url, self._credpair)
@@ -47,6 +48,27 @@ class connect:
             return self.utils.handle_topdesk_response(
                 self.utils.request_topdesk("/tas/api/operatorgroups", archived, page_size, query))
 
+        def get_page(self, query=None, fields=None, page_size=100, start=0):
+            """Retrieves a single page of operator groups."""
+            return self.utils.get_page("/tas/api/operatorgroups", 'operatorgroups', start, page_size,
+                                       query=self.utils.active_only(query), fields=self._fields(fields, "id,groupName"))
+
+        def get_operators_page(self, operatorgroup_id, fields=None, start=0):
+            """
+            Retrieves a single page of the members of an operator group.
+
+            The endpoint /operatorgroups/id/{id}/operators also returns archived operators, without marking them.
+            """
+            query = "operatorGroup.id=={}".format(self.utils.require_uuid(operatorgroup_id, "operatorgroup_id"))
+            return self.utils.get_page("/tas/api/operators", 'operators', start, page_size=100,
+                                       query=self.utils.active_only(query), fields=self._fields(fields, "id,dynamicName"))
+
+        @staticmethod
+        def _fields(fields, default):
+            """Without 'fields' the API returns all fields. It does not know the value "all"."""
+            fields = (fields or "").strip() or default
+            return None if fields.lower() == "all" else fields
+
         def get_id_operatorgroup(self, query):
             result = self.get_list()
             canidates = list()
@@ -69,6 +91,31 @@ class connect:
 
         def unarchive(self, operatorgroup_id):
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/operatorgroups/id/{}/unarchive".format(operatorgroup_id), None))
+
+    class _persongroup:
+
+        PAGING = {'start_param': 'pageStart', 'page_size_param': 'pageSize'}
+
+        def __init__(self, topdesk_url, credpair):
+            self._topdesk_url = topdesk_url
+            self._credpair = credpair
+            self.utils = _utils.utils(self._topdesk_url, self._credpair)
+            self._logger = logging.getLogger(__name__)
+            self._logger.debug("TOPdesk API persongroup object initialised.")
+
+        def get_page(self, query=None, fields=None, page_size=50, start=0):
+            """Retrieves a single page of person groups."""
+            # The documentation says 5000, but TOPdesk rejects more than 1000.
+            return self.utils.get_page("/tas/api/persongroups", 'persongroups', start, page_size, max_page_size=1000,
+                                       query=self.utils.active_only(query), fields=fields or "all",
+                                       accept=self.utils.PERSONGROUPS, **self.PAGING)
+
+        def get_persons(self, persongroup_id, fields=None, page_size=50, start=0):
+            """Retrieves a single page of the members of a person group."""
+            uri = "/tas/api/persongroups/{}/persons".format(self.utils.require_uuid(persongroup_id, "persongroup_id"))
+            return self.utils.get_page(uri, 'persons', start, page_size, max_page_size=5000,
+                                       query=self.utils.active_only(None), fields=fields or "all",
+                                       accept=self.utils.PERSONS, **self.PAGING)
 
     class _supplier:
 
@@ -97,6 +144,15 @@ class connect:
         def get_list(self, archived=False, page_size=100, query=None):
             return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/locations", archived, page_size, query))
 
+        def get_page(self, query=None, fields=None, start=0):
+            """Retrieves locations. The API returns all of them at once, so the result is paged locally."""
+            return self.utils.get_page("/tas/api/locations", 'locations', start, query=self.utils.active_only(query),
+                                       fields=fields or "id,name,roomNumber,branch", fields_param='$fields')
+
+        def get_details(self, location_id):
+            """Retrieves one location with all fields."""
+            return self.utils.get_one("/tas/api/locations/id/{}".format(self.utils.require_uuid(location_id, "location_id")))
+
         def get(self, id):
             return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/locations/id/{}".format(id)))
  
@@ -110,6 +166,15 @@ class connect:
 
         def get_list(self, archived=False, page_size=100, query=None):
             return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/branches", archived, page_size, query))
+
+        def get_page(self, query=None, fields=None, start=0):
+            """Retrieves branches. The API returns all of them at once, so the result is paged locally."""
+            return self.utils.get_page("/tas/api/branches", 'branches', start, query=self.utils.active_only(query),
+                                       fields=fields or "id,name", fields_param='$fields')
+
+        def get_details(self, branch_id):
+            """Retrieves one branch with all fields."""
+            return self.utils.get_one("/tas/api/branches/id/{}".format(self.utils.require_uuid(branch_id, "branch_id")))
 
         def get(self, id):
             return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/branches/id/{}".format(id)))
