@@ -29,8 +29,6 @@ class connect:
         self._logger.debug("TOPdesk API connect object initialised.")
         self._logger.debug("TOPdesk URL: " + self._topdesk_url)
         self._logger.debug("TOPdesk username: " + topdesk_username)
-        self._logger.debug("TOPdesk password: " + topdesk_password)
-        self._logger.debug("TOPdesk credpair: " + self._credpair)
 
     class _operatorgroup:
         

@@ -18,7 +18,6 @@ class incident:
         self.attachments = self._attachments(self._topdesk_url, self._credpair)
         self._logger = logging.getLogger(__name__)
         self._logger.debug("Incident class initialized with URL: %s", self._topdesk_url)
-        self._logger.debug("Incident class initialized with credentials: %s", self._credpair)
 
     def get(self, incident):
         if self.utils.is_valid_uuid(incident):
