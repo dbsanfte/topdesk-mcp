@@ -3,7 +3,6 @@ from topdesk_mcp import _utils
 import re
 import logging
 import base64
-import tempfile
 import urllib.parse
 from markitdown import MarkItDown
 
@@ -264,33 +263,15 @@ class incident:
 
         def download_attachments_as_markdown(self, incident):
             attachment_data_list = self.download_attachments(incident)
-            
             for attachment in attachment_data_list:
                 try:
-                    # Write a temp file, convert it to markdown
-                    suffix = ".tmp"
-                    try:
-                        original_file_extension = attachment['filename'].split('.')[-1]
-                        suffix = f".{original_file_extension}"
-                    except IndexError:
-                        self._logger.warning("Attachment filename does not have an extension, markdown parsing may fail: %s", attachment['filename'])
-                    
-                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as file:
-                        file.write(base64.b64decode(attachment['base64_data']))
-                        # Use the new utility methods for conversion
-                        attachment['content'] = self.utils.convert_to_markdown(
-                            file.name, 
-                            attachment['filename']
-                        )
-                        del attachment['base64_data']  # Remove base64 data entirely
-                        
+                    data = base64.b64decode(attachment.pop('base64_data'))
+                    attachment['content'] = self.utils.extract_text(attachment['filename'], data)
                 except Exception as e:
                     self._logger.error("Error processing attachment: %s", e)
                     attachment['content'] = f"Error processing attachment: {e}"
-                    del attachment['base64_data']  # Remove base64 data entirely
-            
             return attachment_data_list
-        
+
         def download_attachment(self, incident, attachment_id):
             if self.utils.is_valid_uuid(incident):
                 return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/id/{}/attachments/{}/download".format(incident, attachment_id)))
