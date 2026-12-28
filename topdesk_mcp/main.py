@@ -398,7 +398,7 @@ def topdesk_get_knowledge_item(knowledge_item_id: str, language: str = "") -> di
 def main():
     """Main function to run the MCP server."""
     transport = os.environ.get("TOPDESK_MCP_TRANSPORT", "stdio")
-    host = os.environ.get("TOPDESK_MCP_HOST", "0.0.0.0")
+    host = os.environ.get("TOPDESK_MCP_HOST", "127.0.0.1")
     port = int(os.environ.get("TOPDESK_MCP_PORT", 3030))
     
     if transport not in ["stdio", "streamable-http", "sse"]:
