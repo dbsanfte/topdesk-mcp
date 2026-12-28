@@ -27,14 +27,14 @@ A `value` can be specified without quoting or escaping, unless it contains a whi
 * String values can be quoted using either ' or ".
 * If you need to use both single and double quotes inside a quoted argument, then you must escape one of them using \ (backslash).
 * If you want to use \ literally, then double it as \\. Backslash has a special meaning only inside a quoted argument, not in unquoted argument.
-* The reserved characters are ' " ( ) ; , = ! ~ > >.
+* The reserved characters are ' " ( ) ; , = ! ~ < >.
 * Date values can be specified using ISO 8601 format which is yyyy-MM-ddTHH:mm:ssZ. The time zone can be specified as Z for UTC, or as offset +/-0900 or +/-01:00.
 
 ## FIQL query examples for Incidents:
 
 * `creationDate=lt=2014-01-01T00:00:00Z`: All incidents created before 1st January 2014 UTC.
-* `modifictionDate=ge=2014-01-01T00:00:00Z;modifictionDate=lt=2014-02-01T00:00:00Z`: All incidents modified between 1st January 2014 and 1st February 2014 UTC.
-* `caller.name=='John Doe'`: All incidents where the caller's name is John Doe.
-* `operator.name=='Jane Smith'`: All incidents where the operator's name is Jane Smith.
+* `modificationDate=ge=2014-01-01T00:00:00Z;modificationDate=lt=2014-02-01T00:00:00Z`: All incidents modified between 1st January 2014 and 1st February 2014 UTC.
+* `caller.dynamicName=='Doe, John'`: All incidents where the caller's name is John Doe.
+* `operator.name=='Smith, Jane'`: All incidents where the operator's name is Jane Smith.
 * `operatorGroup.name=in=(Support,HR)`: All incidents where the operator group is either Support or HR.
-* 'status=secondLine;impact.name=Department`: All incidents where the status is second line and the impact is Department level.
+* `status==secondLine;impact.name==Department`: All incidents where the status is second line and the impact is Department level.
