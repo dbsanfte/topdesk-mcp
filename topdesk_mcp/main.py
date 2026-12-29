@@ -1,5 +1,6 @@
 from fastmcp import FastMCP
 from topdesk_mcp import _topdesk_sdk as topdesk_sdk
+import asyncio
 import os
 import logging
 
@@ -590,6 +591,27 @@ def topdesk_get_knowledge_folders(folder_id: str = "", query: str = "", page_siz
     """
     return topdesk_client.knowledge_item.get_folders(folder=folder_id, query=query, page_size=page_size, start=start, language=language)
 
+def apply_enabled_tools():
+    """Remove all tools that are not listed in ENABLED_TOOLS (comma-separated). Not set or empty = keep all tools."""
+    enabled = {name.strip() for name in os.environ.get("ENABLED_TOOLS", "").split(",") if name.strip()}
+    if not enabled:
+        return
+
+    if hasattr(mcp, "local_provider"):  # FastMCP 3
+        available = {tool.name for tool in asyncio.run(mcp.list_tools())}
+        remove_tool = mcp.local_provider.remove_tool
+    else:  # FastMCP 2
+        available = set(asyncio.run(mcp.get_tools()))
+        remove_tool = mcp.remove_tool
+
+    logger = logging.getLogger(__name__)
+    for name in available - enabled:
+        remove_tool(name)
+    for name in sorted(enabled - available):
+        logger.warning("ENABLED_TOOLS: unknown tool '%s' is ignored", name)
+    active = sorted(available & enabled)
+    logger.info("ENABLED_TOOLS: %d of %d tools active: %s", len(active), len(available), ", ".join(active) or "none")
+
 def main():
     """Main function to run the MCP server."""
     transport = os.environ.get("TOPDESK_MCP_TRANSPORT", "stdio")
@@ -599,6 +621,8 @@ def main():
     if transport not in ["stdio", "streamable-http", "sse"]:
         raise ValueError("Invalid transport type. Choose 'stdio', 'streamable-http', or 'sse'.")
     
+    apply_enabled_tools()
+
     if transport == "stdio":
         mcp.run()    
     else:

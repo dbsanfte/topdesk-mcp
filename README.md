@@ -33,6 +33,18 @@ This project is a Model Context Protocol (MCP) server implemented in Python. It 
 * `TOPDESK_MCP_TRANSPORT`: (Optional) The transport to use: 'stdio', 'streamable-http', 'sse'. Defaults to 'stdio'.
 * `TOPDESK_MCP_HOST`: (Optional) The host to listen on (for 'streamable-http' and 'sse'). Defaults to '127.0.0.1' (local access only). Set to '0.0.0.0' to allow connections on all interfaces.
 * `TOPDESK_MCP_PORT`: (Optional) The port to listen on (for 'streamable-http' and 'sse'). Defaults to '3030'.
+* `ENABLED_TOOLS`: (Optional) Comma-separated list of the tools to offer. Defaults to all tools. See [Tool Selection](#tool-selection).
+
+### Tool Selection
+By default, the server offers all [exposed tools](#exposed-tools), including those that create, change or delete data in TOPdesk. Set `ENABLED_TOOLS` to a comma-separated list of tool names to offer only these tools. All others are removed at startup, so that clients can neither see nor call them.
+
+Spaces around the names are ignored. Names that do not exist (they are case-sensitive) are ignored too and logged as a warning at startup.
+
+For read-only access, add this line to `env`:
+
+```json
+"ENABLED_TOOLS": "topdesk_get_fiql_query_howto,topdesk_get_object_schemas,topdesk_get_incident,topdesk_get_incidents_by_fiql_query,topdesk_get_incident_user_requests,topdesk_get_timespent_on_incident,topdesk_get_available_escalation_reasons,topdesk_get_available_deescalation_reasons,topdesk_get_progress_trail,topdesk_get_incident_attachments,topdesk_get_incident_attachments_as_markdown,topdesk_get_complete_incident_overview,topdesk_get_incident_images,topdesk_get_incident_field_values,topdesk_get_operatorgroups_of_operator,topdesk_get_operator,topdesk_get_operators_by_fiql_query,topdesk_get_operatorgroups,topdesk_get_operators_of_operatorgroup,topdesk_get_incident_actions,topdesk_get_person_by_query,topdesk_get_person,topdesk_get_persongroups,topdesk_get_persons_of_persongroup,topdesk_get_persongroups_of_person,topdesk_get_branches,topdesk_get_locations,topdesk_search_knowledge_items,topdesk_get_knowledge_item,topdesk_get_knowledge_item_attachments,topdesk_get_knowledge_item_attachment_as_markdown,topdesk_get_knowledge_folders"
+```
 
 ### Document Conversion Environment Variables
 Topdesk Attachments can be converted to Markdown format by the tool. 
