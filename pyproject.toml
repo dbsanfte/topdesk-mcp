@@ -24,7 +24,7 @@ allow-insecure-host = [
 topdesk-mcp = "topdesk_mcp.main:main"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["topdesk_mcp/tests"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
@@ -45,9 +45,12 @@ dev = [
 
 [tool.coverage.run]
 source = ["topdesk_mcp"]
-omit = ["tests/*", "**/__init__.py"]
+branch = true
+omit = ["topdesk_mcp/tests/*", "**/__init__.py"]
 
 [tool.coverage.report]
+fail_under = 95
+show_missing = true
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",

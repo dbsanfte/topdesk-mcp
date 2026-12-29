@@ -774,3 +774,174 @@ class TestUtils:
         assert mock_get.call_count == 1
         assert "start=2" in mock_get.call_args[0][0]
         assert utils_instance._partial_content_container == []
+
+    def test_incident_uri_uuid_and_number(self, utils_instance):
+        uid = "0a1b2c3d-1111-2222-3333-444455556666"
+        assert utils_instance.incident_uri(f" {uid} ") == f"/tas/api/incidents/id/{uid}"
+        assert utils_instance.incident_uri("I2401-001") == "/tas/api/incidents/number/I2401-001"
+
+    @patch('topdesk_mcp._utils.requests.get')
+    def test_request_topdesk_appends_to_existing_query_string(self, mock_get, utils_instance, mock_response):
+        mock_get.return_value = mock_response
+        utils_instance.request_topdesk("/tas/api/test?foo=1", page_size=10)
+        assert mock_get.call_args[0][0] == "https://test.topdesk.net/tas/api/test?foo=1&page_size=10"
+
+    def test_handle_success_response_file_download_empty_text_and_202(self, utils_instance):
+        file_resp = Mock()
+        file_resp.status_code = 200
+        file_resp.headers = {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="report.pdf"',
+        }
+        file_resp.content = b"%PDF-1.4"
+        file_resp.text = "%PDF-1.4"
+        result = utils_instance.handle_topdesk_response(file_resp)
+        assert result["content_type"] == "application/pdf"
+        assert result["filename"] == "report.pdf"
+        assert result["base64_data"]
+
+        empty_resp = Mock()
+        empty_resp.status_code = 200
+        empty_resp.headers = {'Content-Type': 'application/json'}
+        empty_resp.text = ""
+        assert utils_instance.handle_topdesk_response(empty_resp) == "Success"
+
+        accepted = Mock()
+        accepted.status_code = 202
+        accepted.headers = {}
+        accepted.text = ""
+        assert utils_instance.handle_topdesk_response(accepted) is None
+
+    def test_handle_other_error_variants(self, utils_instance):
+        resp_errors = Mock(status_code=302, text="err")
+        resp_errors.json.return_value = {"errors": [{"errorMessage": "Detail error"}]}
+        assert "Detail error" in utils_instance._handle_other_error(resp_errors)
+
+        resp_list = Mock(status_code=302, text="err")
+        resp_list.json.return_value = [{"message": "List error"}]
+        assert "List error" in utils_instance._handle_other_error(resp_list)
+
+        resp_bad_json = Mock(status_code=302, text="Raw error body")
+        resp_bad_json.json.side_effect = ValueError("no json")
+        assert "Raw error body" in utils_instance._handle_other_error(resp_bad_json)
+
+    def test_add_id_jsonbody_caller_variants_and_plain_fields(self, utils_instance):
+        uid = "0a1b2c3d-1111-2222-3333-444455556666"
+        res_email = utils_instance.add_id_jsonbody(caller="alice@example.com", briefDescription="Issue")
+        assert res_email == {"callerLookup": {"email": "alice@example.com"}, "briefDescription": "Issue"}
+
+        res_uuid = utils_instance.add_id_jsonbody(caller=uid, briefDescription="Issue")
+        assert res_uuid == {"callerLookup": {"id": uid}, "caller": {"id": uid}, "briefDescription": "Issue"}
+
+        res_name = utils_instance.add_id_jsonbody(caller="Alice Smith", briefDescription="Issue")
+        assert res_name == {"callerLookup": {"dynamicName": "Alice Smith"}, "briefDescription": "Issue"}
+
+    @pytest.mark.parametrize("filename, expected_format, expected_ct", [
+        ("photo.png", "image", "image/png"),
+        ("doc.docx", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("slides.pptx", "pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        ("sheet.xlsx", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("page.html", "html", "text/html"),
+        ("page.htm", "html", "text/html"),
+        ("readme.md", "md", "text/markdown"),
+        ("data.csv", "csv", "text/csv"),
+        ("mystery.bin", "html", "application/html"),
+    ])
+    def test_convert_with_docling_extensions_and_auth(self, utils_instance, monkeypatch, tmp_path, filename, expected_format, expected_ct):
+        monkeypatch.delenv("DOCLING_API_KEY", raising=False)
+        monkeypatch.setenv("DOCLING_USERNAME", "docuser")
+        monkeypatch.setenv("DOCLING_PASSWORD", "docpass")
+        sample = tmp_path / filename
+        sample.write_bytes(b"content")
+        resp = Mock(status_code=200)
+        resp.json.return_value = {"document": {"md_content": "converted"}}
+        with patch('topdesk_mcp._utils.requests.post', return_value=resp) as mock_post:
+            result = utils_instance.convert_with_docling(str(sample), filename, "http://docling:8080")
+        assert result["extracted_text"] == "converted"
+        kwargs = mock_post.call_args.kwargs
+        assert kwargs["data"]["from_formats"] == expected_format
+        assert kwargs["files"]["files"][2] == expected_ct
+        assert kwargs["auth"] is not None
+
+    def test_convert_with_docling_no_auth_and_exception(self, utils_instance, monkeypatch, tmp_path):
+        monkeypatch.delenv("DOCLING_API_KEY", raising=False)
+        monkeypatch.delenv("DOCLING_USERNAME", raising=False)
+        monkeypatch.delenv("DOCLING_PASSWORD", raising=False)
+        sample = tmp_path / "doc.pdf"
+        sample.write_bytes(b"%PDF")
+        with patch('topdesk_mcp._utils.requests.post', side_effect=RuntimeError("network down")):
+            result = utils_instance.convert_with_docling(str(sample), "doc.pdf", "http://docling:8080")
+        assert result["extracted_text"] == ""
+        assert "network down" in result["__comment"]
+
+    def test_convert_with_openai_exception(self, utils_instance, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "k")
+        with patch.object(utils_instance, "_convert_document_with_openai", side_effect=RuntimeError("boom")):
+            result = utils_instance.convert_with_openai("/missing.pdf", "missing.pdf", "http://openai:8080")
+        assert result["extracted_text"] == ""
+        assert "boom" in result["__comment"]
+
+    def test_convert_document_with_openai_all_branches(self, utils_instance, tmp_path):
+        # > 20 MB file rejected
+        big = tmp_path / "big.pdf"
+        big.write_bytes(b"x" * (21 * 1024 * 1024))
+        res_big = utils_instance._convert_document_with_openai(str(big), "big.pdf", "pdf", "http://openai", "key")
+        assert "too large" in res_big["__comment"]
+
+        # Office docs (docx/xlsx/xls)
+        office = tmp_path / "doc.docx"
+        office.write_bytes(b"PK\x03\x04")
+        with patch.object(utils_instance, "_make_openai_request", return_value={"extracted_text": "ok"}) as mock_req:
+            assert utils_instance._convert_document_with_openai(str(office), "doc.docx", "docx", "http://openai", "key") == {"extracted_text": "ok"}
+            assert "DOCX" in mock_req.call_args[0][2]["messages"][0]["content"]
+
+        # CSV UTF-8 decode error
+        bad_csv = tmp_path / "bad.csv"
+        bad_csv.write_bytes(b"\xff\xfe\xfd")
+        res_bad_csv = utils_instance._convert_document_with_openai(str(bad_csv), "bad.csv", "csv", "http://openai", "key")
+        assert "Error decoding CSV" in res_bad_csv["__comment"]
+
+        # Text-based file normal + >50000 chars truncation + decode error
+        txt = tmp_path / "note.txt"
+        txt.write_text("hello world", encoding="utf-8")
+        with patch.object(utils_instance, "_make_openai_request", return_value={"extracted_text": "hello"}) as mock_req:
+            utils_instance._convert_document_with_openai(str(txt), "note.txt", "txt", "http://openai", "key")
+            assert "truncated" not in mock_req.call_args[0][2]["messages"][1]["content"]
+
+        long_md = tmp_path / "long.md"
+        long_md.write_text("a" * 50010, encoding="utf-8")
+        with patch.object(utils_instance, "_make_openai_request", return_value={"extracted_text": "ok"}) as mock_req:
+            utils_instance._convert_document_with_openai(str(long_md), "long.md", "md", "http://openai", "key")
+            assert "[Content truncated due to length...]" in mock_req.call_args[0][2]["messages"][1]["content"]
+
+        bad_html = tmp_path / "bad.html"
+        bad_html.write_bytes(b"\xff\xfe\xfd")
+        res_bad_html = utils_instance._convert_document_with_openai(str(bad_html), "bad.html", "html", "http://openai", "key")
+        assert "Error decoding html" in res_bad_html["__comment"]
+
+        # Unsupported extension directly
+        res_unsup = utils_instance._convert_document_with_openai(str(txt), "file.xyz", "xyz", "http://openai", "key")
+        assert "Unsupported document type" in res_unsup["__comment"]
+
+    def test_make_openai_request_exception(self, utils_instance):
+        with patch('topdesk_mcp._utils.requests.post', side_effect=RuntimeError("timeout")):
+            res = utils_instance._make_openai_request("http://openai", {}, {})
+        assert res["extracted_text"] == ""
+        assert "timeout" in res["__comment"]
+
+    def test_convert_to_markdown_docling_none_and_markitdown_exception(self, utils_instance, monkeypatch):
+        monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+        monkeypatch.setenv("DOCLING_ADDRESS", "http://docling:8080")
+        with patch.object(utils_instance, "convert_with_docling", return_value=None), \
+             patch('topdesk_mcp._utils.MarkItDown') as mock_md:
+            mock_md.return_value.convert.return_value = Mock(text_content="fallback text")
+            res = utils_instance.convert_to_markdown("/tmp/README", "README")
+        assert res["extracted_text"] == "fallback text"
+        assert "unknown format" in res["__comment"]
+
+        monkeypatch.delenv("DOCLING_ADDRESS", raising=False)
+        with patch('topdesk_mcp._utils.MarkItDown') as mock_md:
+            mock_md.return_value.convert.side_effect = RuntimeError("parse error")
+            res_err = utils_instance.convert_to_markdown("/tmp/bad.pdf", "bad.pdf")
+        assert res_err["extracted_text"] == ""
+        assert "parse error" in res_err["__comment"]

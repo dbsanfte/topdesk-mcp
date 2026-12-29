@@ -146,7 +146,7 @@ def topdesk_escalate_incident(incident_id: str, reason_id: str) -> dict:
         incident_id: The UUID or incident number of the TOPdesk incident to escalate.
         reason_id: The ID of the escalation reason.
     """
-    return topdesk_client.incident.escalate(incident=incident_id, reason=reason_id)
+    return topdesk_client.incident.escalate(incident=incident_id, reason_id=reason_id)
 
 @mcp.tool()
 def topdesk_get_available_escalation_reasons() -> list:
