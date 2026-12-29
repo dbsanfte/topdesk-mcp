@@ -29,10 +29,9 @@ class TestIncidentCore:
         (NUMBER, f"/tas/api/incidents/number/{NUMBER}"),
     ])
     def test_get(self, incident_client, identifier, expected_path):
-        with patch.object(incident_client.utils, "request_topdesk", return_value="raw") as mock_req, \
-             patch.object(incident_client.utils, "handle_topdesk_response", return_value={"number": NUMBER}):
+        with patch.object(incident_client.utils, "request_topdesk", return_value=make_response(body={"number": NUMBER})) as mock_req:
             assert incident_client.get(identifier) == {"number": NUMBER}
-            mock_req.assert_called_once_with(expected_path)
+            mock_req.assert_called_once_with(expected_path, extended_uri={})
 
     def test_get_concise_filters_and_includes_non_null_optional_fields(self, incident_client):
         full = {
@@ -204,10 +203,10 @@ class TestIncidentSubresources:
             mock_req.assert_called_once_with(f"{prefix}/timespent")
 
             assert ts.register(identifier, 30) == {"ok": True}
-            mock_post.assert_called_with(f"{prefix}/timespent", {"timespent": 30})
+            mock_post.assert_called_with(f"{prefix}/timespent", {"timeSpent": 30})
 
             assert ts.register(identifier, 45, notes="investigated") == {"ok": True}
-            mock_post.assert_called_with(f"{prefix}/timespent", {"notes": "investigated", "timespent": 45})
+            mock_post.assert_called_with(f"{prefix}/timespent", {"notes": "investigated", "timeSpent": 45})
 
     def test_attachments_get_list_by_uuid(self, incident_client):
         att = incident_client.attachments

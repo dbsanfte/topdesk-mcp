@@ -20,11 +20,9 @@ class incident:
         self._logger.debug("Incident class initialized with URL: %s", self._topdesk_url)
 
     def get(self, incident):
-        if self.utils.is_valid_uuid(incident):
-            return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/id/{}".format(incident)))
-        else:
-            return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/number/{}".format(incident)))
-        
+        """Retrieves an incident with all fields, or a dictionary with 'error'."""
+        return self.utils.get_one(self.utils.incident_uri(incident))
+
     def get_concise(self, incident):
         """
         Retrieves a concise version of the incident details, including only essential fields.
@@ -33,11 +31,13 @@ class incident:
             incident: The incident UUID or number
             
         Returns:
-            A dictionary containing only the most relevant incident fields
+            A dictionary containing only the most relevant incident fields, or with 'error'
         """
         # Get full incident data
         full_incident = self.get(incident)
-        
+        if 'error' in full_incident:
+            return full_incident
+
         # Create concise version with only desired fields
         concise_fields = [
             'id', 'status', 'number', 'request', 'caller', 'briefDescription',
@@ -179,7 +179,8 @@ class incident:
             self._logger = logging.getLogger(__name__)
             self._logger.debug("TOPdesk API request object initialised.")
 
-        def get_list(self, incident, inlineimages=False, non_api_attachments_url=False, page_size=100):
+        # The API allows at most 10 user requests per page.
+        def get_list(self, incident, inlineimages=False, non_api_attachments_url=False, page_size=10):
             ext_uri= { 'inlineimages': inlineimages, 'non_api_attachments_url': non_api_attachments_url }
             if self.utils.is_valid_uuid(incident):
                 return self.utils.handle_topdesk_response(self.utils.request_topdesk("/tas/api/incidents/id/{}/requests".format(incident), page_size=page_size, extended_uri=ext_uri))
@@ -218,7 +219,7 @@ class incident:
             param = {}
             if kwargs:
                 param = kwargs 
-            param['timespent'] =  timespent            
+            param['timeSpent'] = timespent
             if self.utils.is_valid_uuid(incident):    
                 return self.utils.handle_topdesk_response(self.utils.post_to_topdesk("/tas/api/incidents/id/{}/timespent".format(incident), param))
             else:
@@ -242,9 +243,6 @@ class incident:
 
         def _get_all(self, incident):
             attachment_list = self.get_list(incident)
-            # 204 No Content (no attachments) is returned as the string "Success"
-            if attachment_list == "Success":
-                return []
             # Error responses (4xx/5xx) are returned as message strings
             if not isinstance(attachment_list, list):
                 raise RuntimeError("Could not retrieve attachments for incident {}: {}".format(incident, attachment_list))
