@@ -56,6 +56,16 @@ jobs:
 
           merged=0
           failed=0
+          dispatched=0
+
+          dispatch_publish() {
+            if [ "$merged" -gt 0 ] && [ "$dispatched" -eq 0 ]; then
+              dispatched=1
+              echo "Merged $merged Dependabot PR(s); dispatching Publish to PyPI on master"
+              gh workflow run pypi.yml --ref master
+            fi
+          }
+          trap 'rc=$?; dispatch_publish || rc=$?; exit "$rc"' EXIT
 
           prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=master&per_page=100")
           while IFS=$'\t' read -r number sha; do
@@ -65,28 +75,47 @@ jobs:
               sleep 3
             fi
 
-            if ! gh api "repos/$GH_REPO/commits/$sha/check-runs?check_name=test&filter=latest&per_page=100" |
-              jq -e 'any(.check_runs[]; .name == "test" and .app.id == 15368 and .status == "completed" and .conclusion == "success")' >/dev/null; then
+            if ! check_runs_json=$(gh api "repos/$GH_REPO/commits/$sha/check-runs?check_name=test&filter=latest&per_page=100"); then
+              echo "::warning::Failed to fetch check runs for PR #$number"
+              failed=$((failed + 1))
+              continue
+            fi
+
+            if ! jq -e 'any(.check_runs[]; .name == "test" and .app.id == 15368 and .status == "completed" and .conclusion == "success")' <<< "$check_runs_json" >/dev/null; then
               echo "Skipping PR #$number: required 'test' check has not passed on $sha"
               continue
             fi
 
             pr_json=""
+            pr_fetch_failed=0
+            mergeable_state="unknown"
             for _ in 1 2 3 4 5; do
-              pr_json=$(gh api "repos/$GH_REPO/pulls/$number")
-              mergeable_state=$(jq -r '.mergeable_state // "unknown"' <<< "$pr_json")
+              if ! pr_json=$(gh api "repos/$GH_REPO/pulls/$number"); then
+                echo "::warning::Failed to fetch details for PR #$number"
+                pr_fetch_failed=1
+                break
+              fi
+              if ! mergeable_state=$(jq -r '.mergeable_state // "unknown"' <<< "$pr_json"); then
+                echo "::warning::Failed to parse details for PR #$number"
+                pr_fetch_failed=1
+                break
+              fi
               if [ "$mergeable_state" != "unknown" ]; then
                 break
               fi
               sleep 3
             done
 
+            if [ "$pr_fetch_failed" -ne 0 ]; then
+              failed=$((failed + 1))
+              continue
+            fi
+
             if ! jq -e --arg sha "$sha" '.state == "open" and .draft == false and .head.sha == $sha' <<< "$pr_json" >/dev/null; then
               echo "Skipping PR #$number: pull request state or head commit changed"
               continue
             fi
 
-            mergeable_state=$(jq -r '.mergeable_state // "unknown"' <<< "$pr_json")
             case "$mergeable_state" in
               clean|unstable|has_hooks)
                 ;;
@@ -108,10 +137,7 @@ jobs:
             fi
           done < <(jq -rs '.[][] | select(.user.login == "dependabot[bot]" and .draft == false) | [.number, .head.sha] | @tsv' <<< "$prs")
 
-          if [ "$merged" -gt 0 ]; then
-            echo "Merged $merged Dependabot PR(s); dispatching Publish to PyPI on master"
-            gh workflow run pypi.yml --ref master
-          fi
+          dispatch_publish
 
           if [ "$failed" -gt 0 ]; then
             exit 1
