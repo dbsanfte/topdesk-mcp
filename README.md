@@ -90,6 +90,24 @@ including merged pull requests, contributors, and a link to the full comparison.
 For the first release, GitHub generates notes from the available history.
 Retries skip an existing GitHub release for the same version.
 
+## Dependabot auto-merge
+
+Dependabot pull requests targeting `master` are set to squash-merge after the
+required checks pass. The workflow also checks hourly for existing pull requests.
+One-time repository setup is required:
+
+1. Enable **Allow auto-merge** in repository settings.
+2. Protect `master` and require the GitHub Actions `test` status check. Require
+   any other checks that must pass before merging; do not require manual review
+   for these pull requests.
+3. Add an Actions secret named `DEPENDABOT_AUTOMERGE_TOKEN` containing a
+   fine-grained personal access token with repository contents and pull requests
+   read/write permissions. Its owner must be able to merge into `master`.
+
+The separate token ensures an automated merge still triggers the publishing
+workflow. The auto-merge workflow refuses to proceed if auto-merge is disabled or
+the `test` check is not required.
+
 ## Package Structure
 ```
 topdesk_mcp/  # Directory for the MCP server package

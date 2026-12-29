@@ -1,0 +1,44 @@
+name: Auto-merge Dependabot
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, edited]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-auto-merge
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable auto-merge for Dependabot pull requests
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::DEPENDABOT_AUTOMERGE_TOKEN is not configured"
+            exit 1
+          fi
+
+          gh api "repos/$GH_REPO" --jq '.allow_auto_merge' | grep -qx true
+          gh api "repos/$GH_REPO/branches/master" |
+            jq -e '.protected and .protection.enabled and
+              (.protection.required_status_checks.contexts | index("test") != null)' >/dev/null
+
+          prs=$(gh api --paginate --slurp "repos/$GH_REPO/pulls?state=open&base=master&per_page=100")
+          while IFS=$'\t' read -r number sha; do
+            [ -n "$number" ] || continue
+            gh pr merge "$number" --auto --squash --match-head-commit "$sha"
+          done < <(jq -r '.[][] | select(.user.login == "dependabot[bot]" and .auto_merge == null) | [.number, .head.sha] | @tsv' <<< "$prs")
