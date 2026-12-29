@@ -199,7 +199,7 @@ class TestFiles:
             info, file = dump(client.incident.attachments.get_files("I2401-001", "1"))
         assert json.loads(info['text']) == {
             'name': "Scan Büro.pdf", 'type': "application/pdf", 'size': len(PDF), 'source': "TOPdesk I2401-001"}
-        assert file['resource']['uri'] == "topdesk:///I2401-001/Scan%20B%C3%BCro.pdf"
+        assert str(file['resource']['uri']) == "topdesk:///I2401-001/Scan%20B%C3%BCro.pdf"
         assert file['resource']['mimeType'] == "application/pdf"
         assert base64.b64decode(file['resource']['blob']) == PDF
         assert len(urls) == 2

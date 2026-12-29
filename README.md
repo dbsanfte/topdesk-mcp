@@ -90,6 +90,24 @@ including merged pull requests, contributors, and a link to the full comparison.
 For the first release, GitHub generates notes from the available history.
 Retries skip an existing GitHub release for the same version.
 
+## Dependabot auto-merge
+
+Dependabot pull requests targeting `master` are automatically squash-merged
+once the `Run Pytest` workflow succeeds. The workflow also checks hourly for
+eligible open pull requests. No personal access token, GitHub App, or
+repository secret is required—it uses the built-in `GITHUB_TOKEN` and
+explicitly dispatches `.github/workflows/pypi.yml` on `master` after merging
+so PyPI publishing and GitHub release creation still run.
+
+One-time repository setup required:
+
+1. Protect `master` (via a repository ruleset or branch protection rule) and
+   require the GitHub Actions `test` status check, with no manual review
+   required for these pull requests.
+
+The workflow refuses to proceed if the `test` status check is not required on
+`master`.
+
 ## Package Structure
 ```
 topdesk_mcp/  # Directory for the MCP server package

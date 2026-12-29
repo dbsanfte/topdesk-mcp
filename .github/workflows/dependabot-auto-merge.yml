@@ -1,0 +1,118 @@
+name: Auto-merge Dependabot
+
+on:
+  workflow_run:
+    workflows: ["Run Pytest"]
+    types: [completed]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-auto-merge
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.actor.login == 'dependabot[bot]' ||
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+    steps:
+      - name: Merge passing Dependabot pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          has_classic_check() {
+            gh api "repos/$GH_REPO/branches/master" |
+              jq -e '.protected and .protection.enabled and
+                ((.protection.required_status_checks.contexts // []) | index("test") != null)' >/dev/null
+          }
+
+          has_ruleset_check() {
+            gh api "repos/$GH_REPO/rules/branches/master" |
+              jq -e 'any(.[]; .type == "required_status_checks" and
+                any(.parameters.required_status_checks[]?; .context == "test"))' >/dev/null
+          }
+
+          if ! has_classic_check && ! has_ruleset_check; then
+            echo "::error::master must require the 'test' status check via branch protection or a ruleset"
+            exit 1
+          fi
+
+          merged=0
+          failed=0
+
+          prs=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=master&per_page=100")
+          while IFS=$'\t' read -r number sha; do
+            [ -n "$number" ] || continue
+
+            if [ "$merged" -gt 0 ]; then
+              sleep 3
+            fi
+
+            if ! gh api "repos/$GH_REPO/commits/$sha/check-runs?check_name=test&filter=latest&per_page=100" |
+              jq -e 'any(.check_runs[]; .name == "test" and .app.id == 15368 and .status == "completed" and .conclusion == "success")' >/dev/null; then
+              echo "Skipping PR #$number: required 'test' check has not passed on $sha"
+              continue
+            fi
+
+            pr_json=""
+            for _ in 1 2 3 4 5; do
+              pr_json=$(gh api "repos/$GH_REPO/pulls/$number")
+              mergeable_state=$(jq -r '.mergeable_state // "unknown"' <<< "$pr_json")
+              if [ "$mergeable_state" != "unknown" ]; then
+                break
+              fi
+              sleep 3
+            done
+
+            if ! jq -e --arg sha "$sha" '.state == "open" and .draft == false and .head.sha == $sha' <<< "$pr_json" >/dev/null; then
+              echo "Skipping PR #$number: pull request state or head commit changed"
+              continue
+            fi
+
+            mergeable_state=$(jq -r '.mergeable_state // "unknown"' <<< "$pr_json")
+            case "$mergeable_state" in
+              clean|unstable|has_hooks)
+                ;;
+              blocked|dirty|behind|draft)
+                echo "Skipping PR #$number: mergeable_state is '$mergeable_state'"
+                continue
+                ;;
+              *)
+                echo "PR #$number has mergeable_state '$mergeable_state'; attempting merge under branch rules"
+                ;;
+            esac
+
+            echo "Squash-merging Dependabot PR #$number ($sha)"
+            if gh pr merge "$number" --squash --match-head-commit "$sha"; then
+              merged=$((merged + 1))
+            else
+              echo "::warning::Failed to merge PR #$number"
+              failed=$((failed + 1))
+            fi
+          done < <(jq -rs '.[][] | select(.user.login == "dependabot[bot]" and .draft == false) | [.number, .head.sha] | @tsv' <<< "$prs")
+
+          if [ "$merged" -gt 0 ]; then
+            echo "Merged $merged Dependabot PR(s); dispatching Publish to PyPI on master"
+            gh workflow run pypi.yml --ref master
+          fi
+
+          if [ "$failed" -gt 0 ]; then
+            exit 1
+          fi
