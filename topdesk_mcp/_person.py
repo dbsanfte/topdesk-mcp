@@ -32,8 +32,7 @@ class person:
         return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/persons/id/{}".format(person), self.utils.add_id_jsonbody(**kwargs)))
 
     def archive(self, person_id, reason_id=None):
-        if reason_id:
-            param = {'id': reason_id}
+        param = {'id': reason_id} if reason_id else None
         return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/persons/id/{}/archive".format(person_id), param))
 
     def unarchive(self, person_id):

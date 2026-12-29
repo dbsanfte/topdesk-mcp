@@ -115,16 +115,14 @@ class incident:
         return self.utils.build_page('incidents', incidents, start, response.status_code == 206, max_bytes)
 
     def deescalate(self, incident, reason_id=None):
-        if reason_id:
-            param = {'id': reason_id}
+        param = {'id': reason_id} if reason_id else None
         if self.utils.is_valid_uuid(incident):    
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/incidents/id/{}/deescalate".format(incident), param))
         else:
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/incidents/number/{}/deescalate".format(incident), param))
 
     def escalate(self, incident, reason_id=None):
-        if reason_id:
-            param = {'id': reason_id}
+        param = {'id': reason_id} if reason_id else None
         if self.utils.is_valid_uuid(incident):    
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/incidents/id/{}/escalate".format(incident), param))
         else:
@@ -425,8 +423,7 @@ class incident:
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/incidents/number/{}".format(incident), self.utils.add_id_jsonbody(**kwargs)))
 
     def archive(self, incident, reason_id=None):
-        if reason_id:
-            param = {'id': reason_id}
+        param = {'id': reason_id} if reason_id else None
         if self.utils.is_valid_uuid(incident):    
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/incidents/id/{}/archive".format(incident), param))
         else:

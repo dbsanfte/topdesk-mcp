@@ -16,10 +16,44 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run pytest
+      - name: Run pytest with coverage gate
         run: |
             pip install uv
             uv venv
             uv pip install -e .
-            uv pip install -e ".[dev]" 
-            uv run --no-sync pytest
+            uv pip install -e ".[dev]"
+            uv run --no-sync pytest --cov --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=0
+            uv run --no-sync python - <<'PY'
+            import json
+            import sys
+
+            MIN_COVERAGE = 95.0
+
+            with open("coverage.json", encoding="utf-8") as f:
+                totals = json.load(f)["totals"]
+
+            num_statements = totals["num_statements"]
+            covered_lines = totals["covered_lines"]
+            num_branches = totals["num_branches"]
+            covered_branches = totals["covered_branches"]
+
+            if num_statements == 0:
+                print("::error::No statements were measured for coverage")
+                sys.exit(1)
+
+            line_pct = covered_lines / num_statements * 100.0
+            branch_pct = (covered_branches / num_branches * 100.0) if num_branches else 100.0
+
+            print(f"Line coverage:   {covered_lines}/{num_statements} ({line_pct:.2f}%)")
+            print(f"Branch coverage: {covered_branches}/{num_branches} ({branch_pct:.2f}%)")
+
+            failed = False
+            if line_pct < MIN_COVERAGE:
+                print(f"::error::Line coverage {line_pct:.2f}% is below the {MIN_COVERAGE:.0f}% gate")
+                failed = True
+            if branch_pct < MIN_COVERAGE:
+                print(f"::error::Branch coverage {branch_pct:.2f}% is below the {MIN_COVERAGE:.0f}% gate")
+                failed = True
+            if failed:
+                sys.exit(1)
+            PY

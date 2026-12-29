@@ -102,3 +102,81 @@ class TestKnowledgeItemGet:
         with patch('topdesk_mcp._utils.requests.get', return_value=make_response(404, {"errors": []})):
             result = knowledge_item.get("KI 9999")
         assert result['status_code'] == 404
+
+    def test_get_without_language(self, knowledge_item):
+        item = make_item("KI 0908", "Outlook")
+        with patch('topdesk_mcp._utils.requests.get', return_value=make_response(200, item)) as mock_get:
+            result = knowledge_item.get("KI 0908")
+        assert 'language' not in requested_params(mock_get.call_args[0][0])
+        assert result == item
+
+    def test_get_page_with_query_language_and_list_responses(self, knowledge_item):
+        with patch('topdesk_mcp._utils.requests.get', return_value=make_response(206, [make_item("KI 1", "A")])) as mock_get:
+            result = knowledge_item.get_page(query="news==true", language="de")
+        params = requested_params(mock_get.call_args[0][0])
+        assert params['query'] == ["archived==false;(news==true)"]
+        assert params['language'] == ["de"]
+        assert result['more_available'] is True
+
+        with patch('topdesk_mcp._utils.requests.get', return_value=make_response(200, [make_item("KI 1", "A")])):
+            result_last = knowledge_item.get_page()
+        assert result_last['more_available'] is False
+
+    def test_text_search_error_and_empty_batch(self, knowledge_item):
+        with patch('topdesk_mcp._utils.requests.get', return_value=make_response(500, {"error": "boom"})):
+            result = knowledge_item.get_page(search_text="vpn")
+        assert result['status_code'] == 500
+
+        with patch('topdesk_mcp._utils.requests.get', return_value=make_response(200, {"item": [], "next": "still-more"})):
+            empty = knowledge_item.get_page(search_text="vpn")
+        assert empty['knowledge_items'] == []
+        assert empty['total_matches'] == 0
+
+    def test_files_and_markdown_error_and_edge_cases(self, knowledge_item):
+        with patch.object(knowledge_item.utils, "get_page", return_value={"error": "Forbidden", "status_code": 403}):
+            assert knowledge_item.get_files("KI 1") == {"error": "Forbidden", "status_code": 403}
+            assert knowledge_item.get_attachments_as_markdown("KI 1") == {"error": "Forbidden", "status_code": 403}
+
+        with patch.object(knowledge_item, "_attachments", return_value=[]), \
+             patch.object(knowledge_item.utils, "get_page", return_value={"error": "Images error", "status_code": 500}):
+            assert knowledge_item.get_files("KI 1") == {"error": "Images error", "status_code": 500}
+
+        attachments = [{"id": "att-1", "name": "doc.pdf", "type": "application/pdf", "uri": "/dl/1"}]
+        with patch.object(knowledge_item, "_attachments", return_value=list(attachments)):
+            with pytest.raises(ValueError, match="no attachment with this id"):
+                knowledge_item.get_attachments_as_markdown("KI 1", attachment_id="missing")
+
+        with patch.object(knowledge_item, "_attachments", return_value=[dict(attachments[0])]), \
+             patch.object(knowledge_item.utils, "request_topdesk", return_value=make_response(404, {"error": "missing"})):
+            result = knowledge_item.get_attachments_as_markdown("KI 1", attachment_id="att-1")
+        assert result['attachments'][0]['status_code'] == 404
+
+        ok_resp = make_response(200)
+        ok_resp.content = b""
+        with patch.object(knowledge_item, "_attachments", return_value=[dict(attachments[0])]), \
+             patch.object(knowledge_item.utils, "request_topdesk", return_value=ok_resp), \
+             patch.object(knowledge_item.utils, "extract_text", return_value={"extracted_text": ""}):
+            result = knowledge_item.get_attachments_as_markdown("KI 1", attachment_id="att-1")
+        assert "No text found" in result['attachments'][0]['note']
+
+
+class TestFileTypeDetection:
+    @pytest.mark.parametrize("data, expected", [
+        (b"\x89PNG\r\n\x1a\nrest", "image/png"),
+        (b"\xff\xd8\xff\xe0jpeg", "image/jpeg"),
+        (b"GIF87adata", "image/gif"),
+        (b"GIF89adata", "image/gif"),
+        (b"RIFF\x00\x00\x00\x00WEBPdata", "image/webp"),
+        (b"RIFF\x00\x00\x00\x00WAVEdata", None),
+        (b"%PDF-1.7\n", "application/pdf"),
+        (b"plain text", None),
+    ])
+    def test_type_from_content(self, data, expected):
+        from topdesk_mcp import _files
+        assert _files.type_from_content(data) == expected
+
+    def test_type_from_name(self):
+        from topdesk_mcp import _files
+        assert _files.type_from_name("Report.PDF") == "application/pdf"
+        assert _files.type_from_name("archive.unknown") == _files.UNKNOWN_TYPE
+        assert _files.type_from_name(None) == _files.UNKNOWN_TYPE

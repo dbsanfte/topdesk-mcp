@@ -85,8 +85,7 @@ class connect:
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/operatorgroups/id/{}".format(operatorgroup_id), self.utils.add_id_jsonbody(**kwargs)))
 
         def archive(self, operatorgroup_id, reason_id=None):
-            if reason_id:
-                param = {'id': reason_id}
+            param = {'id': reason_id} if reason_id else None
             return self.utils.handle_topdesk_response(self.utils.put_to_topdesk("/tas/api/operatorgroups/id/{}/archive".format(operatorgroup_id), param))
 
         def unarchive(self, operatorgroup_id):
