@@ -92,21 +92,21 @@ Retries skip an existing GitHub release for the same version.
 
 ## Dependabot auto-merge
 
-Dependabot pull requests targeting `master` are set to squash-merge after the
-required checks pass. The workflow also checks hourly for existing pull requests.
-One-time repository setup is required:
+Dependabot pull requests targeting `master` are automatically squash-merged
+once the `Run Pytest` workflow succeeds. The workflow also checks hourly for
+eligible open pull requests. No personal access token, GitHub App, or
+repository secret is required—it uses the built-in `GITHUB_TOKEN` and
+explicitly dispatches `.github/workflows/pypi.yml` on `master` after merging
+so PyPI publishing and GitHub release creation still run.
 
-1. Enable **Allow auto-merge** in repository settings.
-2. Protect `master` and require the GitHub Actions `test` status check. Require
-   any other checks that must pass before merging; do not require manual review
-   for these pull requests.
-3. Add an Actions secret named `DEPENDABOT_AUTOMERGE_TOKEN` containing a
-   fine-grained personal access token with repository contents and pull requests
-   read/write permissions. Its owner must be able to merge into `master`.
+One-time repository setup required:
 
-The separate token ensures an automated merge still triggers the publishing
-workflow. The auto-merge workflow refuses to proceed if auto-merge is disabled or
-the `test` check is not required.
+1. Protect `master` (via a repository ruleset or branch protection rule) and
+   require the GitHub Actions `test` status check, with no manual review
+   required for these pull requests.
+
+The workflow refuses to proceed if the `test` status check is not required on
+`master`.
 
 ## Package Structure
 ```
