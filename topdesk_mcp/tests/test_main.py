@@ -172,6 +172,7 @@ def test_all_mcp_tools_delegate_to_client(server, monkeypatch):
     _unwrap(main.topdesk_get_incident_actions)("I-1")
     client.incident.action.get_list.assert_called_once_with(incident="I-1")
 
+    client.incident.action.delete.return_value = "Success"
     _unwrap(main.topdesk_delete_incident_action)("I-1", "act-1")
     client.incident.action.delete.assert_called_once_with(incident="I-1", actions_id="act-1")
 

@@ -328,6 +328,7 @@ class TestIncident:
         response = Mock()
         response.status_code = 204
         response.text = ''
+        response.request.method = 'GET'
         with patch('topdesk_mcp._utils.requests.get', return_value=response):
             assert incident.attachments.download_attachments("I2401-001") == []
             assert incident.attachments.download_attachments_as_markdown("I2401-001") == []
