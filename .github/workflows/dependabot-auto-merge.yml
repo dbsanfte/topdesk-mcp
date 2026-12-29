@@ -60,9 +60,18 @@ jobs:
 
           dispatch_publish() {
             if [ "$merged" -gt 0 ] && [ "$dispatched" -eq 0 ]; then
-              dispatched=1
               echo "Merged $merged Dependabot PR(s); dispatching Publish to PyPI on master"
-              gh workflow run pypi.yml --ref master
+              for attempt in 1 2 3; do
+                if gh workflow run pypi.yml --ref master; then
+                  dispatched=1
+                  return 0
+                fi
+                if [ "$attempt" -lt 3 ]; then
+                  sleep 5
+                fi
+              done
+              echo "::error::Failed to dispatch Publish to PyPI on master after 3 attempts"
+              return 1
             fi
           }
           trap 'rc=$?; dispatch_publish || rc=$?; exit "$rc"' EXIT
@@ -136,8 +145,6 @@ jobs:
               failed=$((failed + 1))
             fi
           done < <(jq -rs '.[][] | select(.user.login == "dependabot[bot]" and .draft == false) | [.number, .head.sha] | @tsv' <<< "$prs")
-
-          dispatch_publish
 
           if [ "$failed" -gt 0 ]; then
             exit 1
